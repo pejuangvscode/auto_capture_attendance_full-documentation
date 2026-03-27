@@ -7,7 +7,10 @@ import os
 import shutil
 from pathlib import Path
 import config
-from face_encoder_arcface import ArcFaceEncoder
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, random_split
+from torchvision import datasets, transforms, models
 from datetime import datetime
 import uuid
 
@@ -216,36 +219,177 @@ def move_unknown_to_faces():
     
     print("\n✓ Selesai memproses wajah unknown")
 
+def _build_transforms(train=True):
+    if train and config.MOBILENET_USE_AUGMENTATION:
+        return transforms.Compose([
+            transforms.Resize((config.MOBILENET_IMG_SIZE, config.MOBILENET_IMG_SIZE)),
+            transforms.RandomHorizontalFlip(p=0.5),
+            transforms.RandomRotation(10),
+            transforms.ColorJitter(brightness=0.15, contrast=0.15, saturation=0.1),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ])
+
+    return transforms.Compose([
+        transforms.Resize((config.MOBILENET_IMG_SIZE, config.MOBILENET_IMG_SIZE)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+    ])
+
+
+def _compute_class_weights(dataset):
+    counts = [0 for _ in dataset.classes]
+    for _, label in dataset.samples:
+        counts[label] += 1
+    total = sum(counts)
+    weights = [total / max(1, c) for c in counts]
+    return torch.tensor(weights, dtype=torch.float)
+
+
 def retrain_model():
-    """Latih ulang model dengan semua data"""
-    print("\n=== Melatih Ulang Model (ArcFace) ===\n")
-    
-    encoder = ArcFaceEncoder()
-    encoder.encode_faces_from_directory()
-    
-    if len(encoder.known_embeddings) > 0:
-        encoder.save_encodings()
-        print("\n✓ Model berhasil dilatih ulang!")
-        
-        # Registrasi semua nama ke Supabase
-        if SUPABASE_ENABLED:
-            print("\n=== Registrasi Jemaat ke Database ===\n")
-            unique_names = set(encoder.known_names)
-            
-            registered_count = 0
-            for name in unique_names:
-                if register_jemaat_to_supabase(name):
-                    registered_count += 1
-            
-            if registered_count > 0:
-                print(f"\n✓ Berhasil registrasi {registered_count} jemaat")
-            else:
-                print(f"\n⚠ Tidak ada jemaat yang diregistrasi (database belum siap atau sudah terdaftar)")
-        
-        return True
-    else:
-        print("\n⚠ Tidak ada encoding yang berhasil dibuat")
+    """Latih ulang model dengan MobileNetV2"""
+    print("\n=== Melatih Ulang Model (MobileNetV2) ===\n")
+
+    if not os.path.exists(config.FACES_DIR):
+        print(f"⚠ Direktori {config.FACES_DIR} tidak ditemukan")
         return False
+
+    train_transform = _build_transforms(train=True)
+    val_transform = _build_transforms(train=False)
+
+    dataset = datasets.ImageFolder(config.FACES_DIR, transform=train_transform)
+    if len(dataset) == 0:
+        print("\n⚠ Dataset kosong, tidak ada gambar untuk training")
+        return False
+
+    num_classes = len(dataset.classes)
+    if num_classes < 1:
+        print("\n⚠ Tidak ada kelas yang valid")
+        return False
+
+    train_size = int(len(dataset) * config.MOBILENET_TRAIN_RATIO)
+    val_size = len(dataset) - train_size
+    if train_size == 0 or val_size == 0:
+        train_size = max(1, len(dataset) - 1)
+        val_size = len(dataset) - train_size
+
+    train_set, val_set = random_split(
+        dataset,
+        [train_size, val_size],
+        generator=torch.Generator().manual_seed(42),
+    )
+
+    val_set.dataset.transform = val_transform
+
+    train_loader = DataLoader(
+        train_set,
+        batch_size=config.MOBILENET_BATCH_SIZE,
+        shuffle=True,
+        num_workers=0,
+    )
+    val_loader = DataLoader(
+        val_set,
+        batch_size=config.MOBILENET_BATCH_SIZE,
+        shuffle=False,
+        num_workers=0,
+    )
+
+    device = torch.device("cuda" if config.USE_GPU and torch.cuda.is_available() else "cpu")
+
+    model = models.mobilenet_v2(weights=models.MobileNet_V2_Weights.DEFAULT)
+    model.classifier[1] = nn.Linear(model.last_channel, num_classes)
+    model.to(device)
+
+    class_weights = _compute_class_weights(dataset).to(device)
+    criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=config.MOBILENET_LABEL_SMOOTHING)
+    optimizer = torch.optim.Adam(
+        model.parameters(),
+        lr=config.MOBILENET_LR,
+        weight_decay=config.MOBILENET_WEIGHT_DECAY,
+    )
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="max", factor=0.5, patience=2)
+
+    if config.MOBILENET_FREEZE_EPOCHS > 0:
+        for param in model.features.parameters():
+            param.requires_grad = False
+
+    for epoch in range(config.MOBILENET_EPOCHS):
+        if epoch == config.MOBILENET_FREEZE_EPOCHS:
+            for param in model.features.parameters():
+                param.requires_grad = True
+
+        model.train()
+        running_loss = 0.0
+        correct = 0
+        total = 0
+
+        for images, labels in train_loader:
+            images = images.to(device)
+            labels = labels.to(device)
+
+            optimizer.zero_grad()
+            outputs = model(images)
+            loss = criterion(outputs, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * images.size(0)
+            _, preds = torch.max(outputs, 1)
+            correct += (preds == labels).sum().item()
+            total += labels.size(0)
+
+        train_loss = running_loss / max(1, total)
+        train_acc = correct / max(1, total)
+
+        model.eval()
+        val_correct = 0
+        val_total = 0
+        with torch.no_grad():
+            for images, labels in val_loader:
+                images = images.to(device)
+                labels = labels.to(device)
+                outputs = model(images)
+                _, preds = torch.max(outputs, 1)
+                val_correct += (preds == labels).sum().item()
+                val_total += labels.size(0)
+
+        val_acc = val_correct / max(1, val_total)
+        scheduler.step(val_acc)
+
+        print(
+            f"Epoch {epoch + 1}/{config.MOBILENET_EPOCHS} "
+            f"- Loss: {train_loss:.4f} "
+            f"- Train Acc: {train_acc:.2%} "
+            f"- Val Acc: {val_acc:.2%}"
+        )
+
+    os.makedirs(config.DATA_DIR, exist_ok=True)
+    torch.save(
+        {
+            "state_dict": model.state_dict(),
+            "class_names": dataset.classes,
+            "img_size": config.MOBILENET_IMG_SIZE,
+        },
+        config.MODEL_FILE,
+    )
+
+    print(f"\n✓ Model berhasil dilatih ulang dan disimpan: {config.MODEL_FILE}")
+
+    if SUPABASE_ENABLED:
+        print("\n=== Registrasi Jemaat ke Database ===\n")
+        unique_names = set(dataset.classes)
+
+        registered_count = 0
+        for name in unique_names:
+            if register_jemaat_to_supabase(name):
+                registered_count += 1
+
+        if registered_count > 0:
+            print(f"\n✓ Berhasil registrasi {registered_count} jemaat")
+        else:
+            print("\n⚠ Tidak ada jemaat yang diregistrasi (database belum siap atau sudah terdaftar)")
+
+    return True
 
 def main():
     print("=== Retrain Model - GKI Karawaci ===\n")

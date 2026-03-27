@@ -1,13 +1,13 @@
 # README - Sistem Presensi Wajah GKI Karawaci
 
-Sistem presensi otomatis menggunakan face recognition berbasis YOLO + ArcFace untuk gereja.
+Sistem presensi otomatis menggunakan face recognition berbasis YOLO + MobileNetV2 untuk gereja.
 
 ---
 
 ## Fitur Utama
 
 - Face Detection: YOLO untuk deteksi wajah cepat & akurat
-- Face Recognition: ArcFace untuk pengenalan wajah dengan confidence score
+- Face Recognition: MobileNetV2 untuk pengenalan wajah dengan confidence score
 - Auto Capture: Wajah tidak dikenal otomatis di-capture
 - Multi-threading: Performa optimal 15-25 FPS
 - Database Integration: Supabase PostgreSQL (opsional)
@@ -102,6 +102,12 @@ Split train/test agar lebih realistis (hindari evaluasi di data training):
 python 05_evaluate_model.py --train-ratio 0.7 --seed 42
 ```
 
+Tuning MobileNetV2 (lebih akurat, sedikit lebih lama):
+
+- Tambah `MOBILENET_EPOCHS` di `config.py` (misal 12-20)
+- Gunakan augmentasi (`MOBILENET_USE_AUGMENTATION = True`)
+- Naikkan `MOBILENET_CONFIDENCE_THRESHOLD` jika terlalu banyak Unknown
+
 **Kontrol:**
 - `q` - Keluar
 - `s` - Tampilkan statistik
@@ -127,7 +133,7 @@ Dokumentasi lainnya:
 - **OpenCV**: 4.12.0.88 (opencv-contrib-python)
 - **PyTorch**: 2.5.1
 - **Ultralytics**: 8.3.235 (YOLO)
-- **InsightFace**: 0.7.3 (ArcFace)
+- **TorchVision**: 0.16.0 (MobileNetV2)
 - **PostgreSQL**: psycopg2-binary 2.9.11
 
 ### Full List
@@ -141,14 +147,15 @@ Lihat `requirements.txt` untuk daftar lengkap.
 pkm/
 ├── 00_setup_venv.sh           # Setup script
 ├── 01_main_system.py          # Main program
-├── 02_retrain_model.py        # Training script
+├── 02_retrain_model.py        # Training script (MobileNetV2)
 ├── 03_record_video.py         # Rekam video 720p
 ├── 03_record_video.sh         # Wrapper shell untuk rekam video
 ├── 04_extract_faces_from_video.py # Ekstrak wajah dari video
 ├── config.py                  # Konfigurasi
 ├── face_detector_yolo.py      # YOLO detector
-├── face_encoder_arcface.py    # ArcFace encoder
-├── face_recognizer_arcface.py # ArcFace recognizer
+├── face_encoder_arcface.py    # Legacy ArcFace encoder
+├── face_recognizer_arcface.py # Legacy ArcFace recognizer
+├── face_recognizer_mobilenet.py # MobileNetV2 recognizer
 ├── attendance_manager.py      # Attendance handler
 ├── unknown_face_collector.py  # Auto capture handler
 ├── supabase_manager.py        # Database handler
@@ -161,7 +168,7 @@ pkm/
 └── data/                      # Data folder
     ├── faces/                 # Training images
     ├── unknown/               # Captured unknown faces
-    ├── face_encodings.pkl     # Trained model
+    ├── mobilenetv2_face.pth   # Trained model
     └── attendance.csv         # Attendance records
 ```
 
@@ -201,7 +208,7 @@ FRAME_HEIGHT = 720
 
 # Threshold
 FACE_DETECTION_THRESHOLD = 0.5  # YOLO (0-1)
-FACE_RECOGNITION_THRESHOLD = 0.42  # ArcFace (0-1)
+MOBILENET_CONFIDENCE_THRESHOLD = 0.70  # MobileNetV2 (0-1)
 
 # Capture
 FRAMES_TO_CAPTURE = 5  # Jumlah foto per wajah
@@ -283,11 +290,10 @@ Jalankan 01_main_system.py → Monitor kehadiran
 - Threshold: 0.5 (configurable)
 - Output: Bounding box coordinates
 
-### Face Recognition (ArcFace)
-- Model: `buffalo_sc` (InsightFace)
-- Embedding: 512-dimensional vector
-- Distance: Cosine similarity
-- Threshold: 0.42 (configurable)
+### Face Recognition (MobileNetV2)
+- Model: `mobilenet_v2` (TorchVision)
+- Output: Softmax classification
+- Threshold: 0.70 (configurable)
 
 ### Image Preprocessing
 - Auto padding: 15% border

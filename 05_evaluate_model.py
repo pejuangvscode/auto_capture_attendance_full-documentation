@@ -1,6 +1,6 @@
 """
 05 - Evaluate Model
-Evaluasi performa model face recognition (ArcFace) menggunakan data faces/.
+Evaluasi performa model face recognition (MobileNetV2) menggunakan data faces/.
 Menghasilkan metrik: Accuracy, Precision, Recall, F1-Score, FAR, FRR
 beserta 95% confidence interval via bootstrap.
 """
@@ -9,9 +9,12 @@ import argparse
 import cv2
 import numpy as np
 from pathlib import Path
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, random_split
+from torchvision import datasets, transforms, models
 import config
-from face_encoder_arcface import ArcFaceEncoder
-from face_recognizer_arcface import ArcFaceRecognizer
+from face_recognizer_mobilenet import MobileNetV2Recognizer
 
 
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".JPG", ".JPEG", ".PNG")
@@ -27,32 +30,13 @@ def iter_face_images(faces_dir: Path):
                 yield person_name, image_path
 
 
-def collect_images_by_person(faces_dir: Path):
-    per_person = {}
-    for person_name, image_path in iter_face_images(faces_dir):
-        per_person.setdefault(person_name, []).append(image_path)
-    return per_person
-
-
-def cosine_similarity(embedding, known_matrix, known_norms):
-    emb_norm = np.linalg.norm(embedding)
-    if emb_norm == 0:
-        return None
-    sims = (known_matrix @ embedding) / (known_norms * emb_norm)
-    return sims
-
-
-def predict_label(embedding, known_matrix, known_norms, known_names, threshold):
-    if embedding is None:
-        return "Unknown", 0.0
-    sims = cosine_similarity(embedding, known_matrix, known_norms)
-    if sims is None:
-        return "Unknown", 0.0
-    best_idx = int(np.argmax(sims))
-    best_sim = float(sims[best_idx])
-    if best_sim >= threshold:
-        return known_names[best_idx], best_sim
-    return "Unknown", best_sim
+def load_dataset(faces_dir):
+    transform = transforms.Compose([
+        transforms.Resize((config.MOBILENET_IMG_SIZE, config.MOBILENET_IMG_SIZE)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+    ])
+    return datasets.ImageFolder(faces_dir, transform=transform)
 
 
 def compute_metrics(results):
@@ -131,60 +115,35 @@ def format_percent(value):
     return f"{value * 100:.2f}%"
 
 
-def build_embeddings(encoder, train_items):
-    embeddings = []
-    names = []
-    for true_name, image_path in train_items:
-        image = cv2.imread(str(image_path))
-        if image is None:
-            continue
-        embedding = encoder.get_embedding(image, skip_detection=True)
-        if embedding is None:
-            continue
-        embeddings.append(embedding)
-        names.append(true_name)
+def train_mobilenet(train_set, class_names, epochs, batch_size, lr):
+    loader = DataLoader(train_set, batch_size=batch_size, shuffle=True, num_workers=0)
+    device = torch.device("cuda" if config.USE_GPU and torch.cuda.is_available() else "cpu")
+    model = models.mobilenet_v2(weights=models.MobileNet_V2_Weights.DEFAULT)
+    model.classifier[1] = nn.Linear(model.last_channel, len(class_names))
+    model.to(device)
 
-    if len(embeddings) == 0:
-        return None, None, None
+    criterion = nn.CrossEntropyLoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
 
-    known_matrix = np.vstack(embeddings)
-    known_norms = np.linalg.norm(known_matrix, axis=1)
-    return known_matrix, known_norms, names
+    for _ in range(epochs):
+        model.train()
+        for images, labels in loader:
+            images = images.to(device)
+            labels = labels.to(device)
+            optimizer.zero_grad()
+            outputs = model(images)
+            loss = criterion(outputs, labels)
+            loss.backward()
+            optimizer.step()
 
-
-def split_train_test(per_person, train_ratio, rng, limit_per_person=0):
-    train_items = []
-    test_items = []
-    skipped_people = 0
-
-    for person, images in per_person.items():
-        images_sorted = sorted(images)
-        if limit_per_person > 0:
-            images_sorted = images_sorted[:limit_per_person]
-
-        if len(images_sorted) < 2:
-            skipped_people += 1
-            continue
-
-        rng.shuffle(images_sorted)
-        split_idx = max(1, int(len(images_sorted) * train_ratio))
-        if split_idx >= len(images_sorted):
-            split_idx = len(images_sorted) - 1
-
-        train = images_sorted[:split_idx]
-        test = images_sorted[split_idx:]
-
-        train_items.extend((person, p) for p in train)
-        test_items.extend((person, p) for p in test)
-
-    return train_items, test_items, skipped_people
+    return model
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Evaluate ArcFace model with bootstrap CI")
+    parser = argparse.ArgumentParser(description="Evaluate MobileNetV2 model with bootstrap CI")
     parser.add_argument("--faces-dir", default=config.FACES_DIR, help="Directory of labeled faces")
     parser.add_argument("--model-file", default=config.MODEL_FILE, help="Path to trained model file")
-    parser.add_argument("--threshold", type=float, default=config.FACE_RECOGNITION_THRESHOLD, help="Similarity threshold")
+    parser.add_argument("--threshold", type=float, default=config.MOBILENET_CONFIDENCE_THRESHOLD, help="Softmax threshold")
     parser.add_argument("--bootstrap", type=int, default=1000, help="Bootstrap iterations for CI")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for bootstrap")
     parser.add_argument("--limit-per-person", type=int, default=0, help="Limit images per person (0 = no limit)")
@@ -192,54 +151,61 @@ def main():
         "--train-ratio",
         type=float,
         default=0.0,
-        help="Train/test split ratio per person (0 = use saved model file)",
+        help="Train/test split ratio (0 = use saved model file)",
     )
+    parser.add_argument("--epochs", type=int, default=2, help="Epochs when train-ratio > 0")
     args = parser.parse_args()
 
     faces_dir = Path(args.faces_dir)
     if not faces_dir.exists():
         raise SystemExit(f"Faces dir not found: {faces_dir}")
 
-    encoder = ArcFaceEncoder()
-    rng = np.random.default_rng(args.seed)
     results = []
+    dataset = load_dataset(str(faces_dir))
 
     if args.train_ratio and 0.0 < args.train_ratio < 1.0:
-        per_person = collect_images_by_person(faces_dir)
-        train_items, test_items, skipped_people = split_train_test(
-            per_person,
-            args.train_ratio,
-            rng,
-            limit_per_person=args.limit_per_person,
+        train_size = int(len(dataset) * args.train_ratio)
+        test_size = len(dataset) - train_size
+        if train_size == 0 or test_size == 0:
+            train_size = max(1, len(dataset) - 1)
+            test_size = len(dataset) - train_size
+
+        train_set, test_set = random_split(
+            dataset,
+            [train_size, test_size],
+            generator=torch.Generator().manual_seed(args.seed),
         )
 
-        known_matrix, known_norms, known_names = build_embeddings(encoder, train_items)
-        if known_matrix is None:
-            raise SystemExit("No valid embeddings from train split. Add more images per person.")
+        model = train_mobilenet(
+            train_set,
+            dataset.classes,
+            args.epochs,
+            batch_size=config.MOBILENET_BATCH_SIZE,
+            lr=config.MOBILENET_LR,
+        )
 
-        for true_name, image_path in test_items:
-            image = cv2.imread(str(image_path))
-            if image is None:
-                continue
-            embedding = encoder.get_embedding(image, skip_detection=True)
-            pred, score = predict_label(embedding, known_matrix, known_norms, known_names, args.threshold)
-            results.append({
-                "true": true_name,
-                "pred": pred,
-                "score": float(score),
-                "path": str(image_path),
-            })
+        device = torch.device("cuda" if config.USE_GPU and torch.cuda.is_available() else "cpu")
+        model.eval()
 
-        if skipped_people > 0:
-            print(f"⚠ Skipped {skipped_people} person(s) with < 2 images")
+        with torch.no_grad():
+            for image, label in test_set:
+                logits = model(image.unsqueeze(0).to(device))
+                probs = torch.softmax(logits, dim=1).cpu().numpy()[0]
+                best_idx = int(np.argmax(probs))
+                best_prob = float(probs[best_idx])
+                pred = dataset.classes[best_idx] if best_prob >= args.threshold else "Unknown"
+
+                true_name = dataset.classes[label]
+                results.append({
+                    "true": true_name,
+                    "pred": pred,
+                    "score": best_prob,
+                    "path": "",
+                })
     else:
-        recognizer = ArcFaceRecognizer()
+        recognizer = MobileNetV2Recognizer(args.model_file)
         if not recognizer.load_model(args.model_file):
             raise SystemExit("Model not found or empty. Train the model first with 02_retrain_model.py")
-
-        known_matrix = np.vstack(recognizer.known_embeddings)
-        known_norms = np.linalg.norm(known_matrix, axis=1)
-        known_names = recognizer.known_names
 
         per_person_counter = {}
         for true_name, image_path in iter_face_images(faces_dir):
@@ -253,8 +219,7 @@ def main():
             if image is None:
                 continue
 
-            embedding = encoder.get_embedding(image, skip_detection=True)
-            pred, score = predict_label(embedding, known_matrix, known_norms, known_names, args.threshold)
+            pred, score = recognizer.recognize_face(image)
             results.append({
                 "true": true_name,
                 "pred": pred,

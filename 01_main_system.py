@@ -13,7 +13,7 @@ from threading import Thread, Lock
 from queue import Queue
 import config
 from face_detector_yolo import YOLOFaceDetector
-from face_recognizer_arcface import ArcFaceRecognizer
+from face_recognizer_mobilenet import MobileNetV2Recognizer
 from attendance_manager import AttendanceManager
 from unknown_face_collector import UnknownFaceCollector
 
@@ -22,15 +22,15 @@ class AttendanceSystem:
     
     def __init__(self):
         print("=== Inisialisasi Sistem Presensi GKI Karawaci ===")
-        print("Menggunakan YOLO + ArcFace (Multi-threaded Optimized)\n")
+        print("Menggunakan YOLO + MobileNetV2 (Multi-threaded Optimized)\n")
         
         # Inisialisasi komponen
         print("Loading YOLO detector...")
         self.detector = YOLOFaceDetector()
         print("✓ YOLO Face model loaded")
         
-        print("Loading ArcFace recognizer...")
-        self.recognizer = ArcFaceRecognizer()
+        print("Loading MobileNetV2 recognizer...")
+        self.recognizer = MobileNetV2Recognizer()
         self.attendance_manager = AttendanceManager()
         self.unknown_collector = UnknownFaceCollector()
         
@@ -41,7 +41,7 @@ class AttendanceSystem:
             print("  Jalankan 08_retrain_model.py untuk melatih model\n")
             self.model_loaded = False
         else:
-            num_people = len(set(self.recognizer.known_names))
+            num_people = self.recognizer.get_person_count()
             print(f"✓ Model loaded: {num_people} orang dikenal\n")
             self.model_loaded = True
         
