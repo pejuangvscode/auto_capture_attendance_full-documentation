@@ -52,22 +52,10 @@ python 01_main_system.py
 python 03_record_video.py
 ```
 
-Atau via shell script:
-
-```bash
-bash 03_record_video.sh
-```
-
 Opsional:
 
 ```bash
 python 03_record_video.py --output data/videos/rekam.mp4 --duration 30
-```
-
-Atau:
-
-```bash
-bash 03_record_video.sh --output data/videos/rekam.mp4 --duration 30
 ```
 
 ### 5. Ekstrak Wajah dari Video (Tanpa Database)
@@ -123,6 +111,7 @@ Untuk instalasi di Raspberry Pi, lihat:
 Dokumentasi lainnya:
 - PANDUAN_LENGKAP.md - Panduan lengkap sistem
 - SUPABASE_SETUP.md - Setup database Supabase
+- DOKUMENTASI_ALGORITMA_FLOW.md - Arsitektur, algoritma, flow, dan cara penggunaan end-to-end
 
 ---
 
@@ -130,11 +119,13 @@ Dokumentasi lainnya:
 
 ### Core Libraries
 - **Python**: 3.8+
-- **OpenCV**: 4.12.0.88 (opencv-contrib-python)
-- **PyTorch**: 2.5.1
-- **Ultralytics**: 8.3.235 (YOLO)
+- **OpenCV**: 4.8.1.78 (opencv-contrib-python)
+- **PyTorch**: 2.1.0
 - **TorchVision**: 0.16.0 (MobileNetV2)
-- **PostgreSQL**: psycopg2-binary 2.9.11
+- **Ultralytics**: 8.0.220 (YOLO)
+- **InsightFace**: 0.7.3 (legacy ArcFace module)
+- **ONNX Runtime**: 1.16.0
+- **PostgreSQL**: psycopg2-binary 2.9.9
 
 ### Full List
 Lihat `requirements.txt` untuk daftar lengkap.
@@ -149,7 +140,6 @@ pkm/
 ├── 01_main_system.py          # Main program
 ├── 02_retrain_model.py        # Training script (MobileNetV2)
 ├── 03_record_video.py         # Rekam video 720p
-├── 03_record_video.sh         # Wrapper shell untuk rekam video
 ├── 04_extract_faces_from_video.py # Ekstrak wajah dari video
 ├── config.py                  # Konfigurasi
 ├── face_detector_yolo.py      # YOLO detector
@@ -257,7 +247,7 @@ FRAME_HEIGHT = 480
 
 2. Tambah frame skip (tekan `-` saat running)
 
-3. Resize frame di `07_main_system.py`:
+3. Resize frame di `01_main_system.py`:
 ```python
 frame = cv2.resize(frame, (640, 480))
 ```
@@ -336,7 +326,8 @@ Jalankan 01_main_system.py → Monitor kehadiran
 
 **Libraries:**
 - [Ultralytics YOLO](https://github.com/ultralytics/ultralytics)
-- [InsightFace](https://github.com/deepinsight/insightface)
+- [TorchVision](https://pytorch.org/vision/stable/models/generated/torchvision.models.mobilenet_v2.html)
+- [InsightFace](https://github.com/deepinsight/insightface) (legacy modules)
 - [OpenCV](https://opencv.org/)
 - [PyTorch](https://pytorch.org/)
 

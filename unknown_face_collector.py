@@ -83,8 +83,7 @@ class UnknownFaceCollector:
         bottom = min(height, int(bottom))
         right = min(width, int(right))
         
-        # Crop face dengan margin 20% untuk memastikan wajah terdeteksi saat training
-        # Margin lebih besar dari saat display supaya ArcFace bisa deteksi
+        # Crop face dengan margin 20% untuk memastikan wajah tetap jelas saat training
         face_height = bottom - top
         face_width = right - left
         margin_v = int(face_height * 0.20)
@@ -98,7 +97,7 @@ class UnknownFaceCollector:
         # Crop face
         face_image = frame[top:bottom, left:right].copy()
         
-        # Resize ke ukuran minimum 112x112 (requirement ArcFace)
+        # Resize ke ukuran minimum 112x112 agar kualitas crop konsisten
         if face_image.shape[0] < 112 or face_image.shape[1] < 112:
             import cv2
             # Maintain aspect ratio, scale to minimum 112

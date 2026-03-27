@@ -1,6 +1,6 @@
 """
-08 - Retrain Model
-Script untuk melatih ulang model dengan wajah baru yang sudah di-capture
+02 - Retrain Model
+Script untuk melatih ulang model MobileNetV2 dengan wajah baru yang sudah di-capture.
 """
 
 import os
@@ -409,7 +409,7 @@ def main():
     if retrain_model():
         print("\n" + "="*50)
         print("Model siap digunakan!")
-        print("Jalankan 07_main_system.py untuk memulai sistem")
+        print("Jalankan 01_main_system.py untuk memulai sistem")
         print("="*50)
 
 if __name__ == "__main__":

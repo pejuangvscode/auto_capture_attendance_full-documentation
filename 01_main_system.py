@@ -1,14 +1,12 @@
 """
-07 - Main System
-Sistem utama presensi otomatis GKI Karawaci
-Menggabungkan semua modul untuk sistem yang lengkap
-Optimized dengan multi-threading untuk FPS lebih tinggi
+01 - Main System
+Sistem utama presensi otomatis GKI Karawaci.
+Menggabungkan detector YOLO, recognizer MobileNetV2, dan attendance manager.
+Dioptimasi dengan multi-threading untuk FPS lebih tinggi.
 """
 
 import cv2
-import os
 import time
-from datetime import datetime
 from threading import Thread, Lock
 from queue import Queue
 import config
@@ -38,7 +36,7 @@ class AttendanceSystem:
         print("Loading trained model...")
         if not self.recognizer.load_model():
             print("⚠ Model belum dilatih. Wajah akan di-capture sebagai 'Unknown'")
-            print("  Jalankan 08_retrain_model.py untuk melatih model\n")
+            print("  Jalankan 02_retrain_model.py untuk melatih model\n")
             self.model_loaded = False
         else:
             num_people = self.recognizer.get_person_count()
@@ -255,7 +253,7 @@ class AttendanceSystem:
             if save_path:
                 self._add_notification("Capture selesai! Silakan latih ulang model", (0, 255, 255))
                 print(f"\n✓ Wajah baru tersimpan: {save_path}")
-                print("  Jalankan 08_retrain_model.py untuk melatih ulang model\n")
+                print("  Jalankan 02_retrain_model.py untuk melatih ulang model\n")
                 
                 # Tambahkan ke blacklist dengan cooldown 60 detik
                 self.recently_captured.append((center_x, center_y, current_time))
